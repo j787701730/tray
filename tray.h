@@ -6,6 +6,7 @@ struct tray_menu;
 struct tray {
   char *icon;
   struct tray_menu *menu;
+  void (*click_cb)(struct tray_menu *);
 };
 
 struct tray_menu {
@@ -90,8 +91,8 @@ static void tray_exit() { loop_result = -1; }
 
 #elif defined(TRAY_APPKIT)
 
-#include <objc/objc-runtime.h>
 #include <limits.h>
+#include <objc/objc-runtime.h>
 
 static id app;
 static id pool;
@@ -100,31 +101,40 @@ static id statusItem;
 static id statusBarButton;
 
 static id _tray_menu(struct tray_menu *m) {
-    id menu = objc_msgSend((id)objc_getClass("NSMenu"), sel_registerName("new"));
-    objc_msgSend(menu, sel_registerName("autorelease"));
-    objc_msgSend(menu, sel_registerName("setAutoenablesItems:"), false);
+  id menu = objc_msgSend((id)objc_getClass("NSMenu"), sel_registerName("new"));
+  objc_msgSend(menu, sel_registerName("autorelease"));
+  objc_msgSend(menu, sel_registerName("setAutoenablesItems:"), false);
 
-    for (; m != NULL && m->text != NULL; m++) {
-      if (strcmp(m->text, "-") == 0) {
-        objc_msgSend(menu, sel_registerName("addItem:"), 
-          objc_msgSend((id)objc_getClass("NSMenuItem"), sel_registerName("separatorItem")));
-      } else {
-        id menuItem = objc_msgSend((id)objc_getClass("NSMenuItem"), sel_registerName("alloc"));
-        objc_msgSend(menuItem, sel_registerName("autorelease"));
-        objc_msgSend(menuItem, sel_registerName("initWithTitle:action:keyEquivalent:"),
-                  objc_msgSend((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), m->text),
-                  sel_registerName("menuCallback:"),
-                  objc_msgSend((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), ""));
-  
-        objc_msgSend(menuItem, sel_registerName("setEnabled:"), (m->disabled ? false : true));
-          objc_msgSend(menuItem, sel_registerName("setState:"), (m->checked ? 1 : 0));
-          objc_msgSend(menuItem, sel_registerName("setRepresentedObject:"),
-            objc_msgSend((id)objc_getClass("NSValue"), sel_registerName("valueWithPointer:"), m));
-  
-          objc_msgSend(menu, sel_registerName("addItem:"), menuItem);
-  
-          if (m->submenu != NULL) {
-            objc_msgSend(menu, sel_registerName("setSubmenu:forItem:"), _tray_menu(m->submenu), menuItem);
+  for (; m != NULL && m->text != NULL; m++) {
+    if (strcmp(m->text, "-") == 0) {
+      objc_msgSend(menu, sel_registerName("addItem:"),
+                   objc_msgSend((id)objc_getClass("NSMenuItem"),
+                                sel_registerName("separatorItem")));
+    } else {
+      id menuItem = objc_msgSend((id)objc_getClass("NSMenuItem"),
+                                 sel_registerName("alloc"));
+      objc_msgSend(menuItem, sel_registerName("autorelease"));
+      objc_msgSend(
+          menuItem, sel_registerName("initWithTitle:action:keyEquivalent:"),
+          objc_msgSend((id)objc_getClass("NSString"),
+                       sel_registerName("stringWithUTF8String:"), m->text),
+          sel_registerName("menuCallback:"),
+          objc_msgSend((id)objc_getClass("NSString"),
+                       sel_registerName("stringWithUTF8String:"), ""));
+
+      objc_msgSend(menuItem, sel_registerName("setEnabled:"),
+                   (m->disabled ? false : true));
+      objc_msgSend(menuItem, sel_registerName("setState:"),
+                   (m->checked ? 1 : 0));
+      objc_msgSend(menuItem, sel_registerName("setRepresentedObject:"),
+                   objc_msgSend((id)objc_getClass("NSValue"),
+                                sel_registerName("valueWithPointer:"), m));
+
+      objc_msgSend(menu, sel_registerName("addItem:"), menuItem);
+
+      if (m->submenu != NULL) {
+        objc_msgSend(menu, sel_registerName("setSubmenu:forItem:"),
+                     _tray_menu(m->submenu), menuItem);
       }
     }
   }
@@ -133,75 +143,86 @@ static id _tray_menu(struct tray_menu *m) {
 }
 
 static void menu_callback(id self, SEL cmd, id sender) {
-  struct tray_menu *m =
-      (struct tray_menu *)objc_msgSend(objc_msgSend(sender, sel_registerName("representedObject")), 
-                  sel_registerName("pointerValue"));
+  struct tray_menu *m = (struct tray_menu *)objc_msgSend(
+      objc_msgSend(sender, sel_registerName("representedObject")),
+      sel_registerName("pointerValue"));
 
-    if (m != NULL && m->cb != NULL) {
-      m->cb(m);
-    }
+  if (m != NULL && m->cb != NULL) {
+    m->cb(m);
+  }
 }
 
 static int tray_init(struct tray *tray) {
-    pool = objc_msgSend((id)objc_getClass("NSAutoreleasePool"),
-                          sel_registerName("new"));
-  
-    objc_msgSend((id)objc_getClass("NSApplication"),
-                          sel_registerName("sharedApplication"));
-  
-    Class trayDelegateClass = objc_allocateClassPair(objc_getClass("NSObject"), "Tray", 0);
-    class_addProtocol(trayDelegateClass, objc_getProtocol("NSApplicationDelegate"));
-    class_addMethod(trayDelegateClass, sel_registerName("menuCallback:"), (IMP)menu_callback, "v@:@");
-    objc_registerClassPair(trayDelegateClass);
-  
-    id trayDelegate = objc_msgSend((id)trayDelegateClass,
-                          sel_registerName("new"));
-  
-    app = objc_msgSend((id)objc_getClass("NSApplication"),
-                          sel_registerName("sharedApplication"));
-  
-    objc_msgSend(app, sel_registerName("setDelegate:"), trayDelegate);
-  
-    statusBar = objc_msgSend((id)objc_getClass("NSStatusBar"),
-                          sel_registerName("systemStatusBar"));
-  
-    statusItem = objc_msgSend(statusBar, sel_registerName("statusItemWithLength:"), -1.0);
-  
-    objc_msgSend(statusItem, sel_registerName("retain"));
-    objc_msgSend(statusItem, sel_registerName("setHighlightMode:"), true);
-    statusBarButton = objc_msgSend(statusItem, sel_registerName("button"));
-    tray_update(tray);
-    objc_msgSend(app, sel_registerName("activateIgnoringOtherApps:"), true);
-    return 0;
+  pool = objc_msgSend((id)objc_getClass("NSAutoreleasePool"),
+                      sel_registerName("new"));
+
+  objc_msgSend((id)objc_getClass("NSApplication"),
+               sel_registerName("sharedApplication"));
+
+  Class trayDelegateClass =
+      objc_allocateClassPair(objc_getClass("NSObject"), "Tray", 0);
+  class_addProtocol(trayDelegateClass,
+                    objc_getProtocol("NSApplicationDelegate"));
+  class_addMethod(trayDelegateClass, sel_registerName("menuCallback:"),
+                  (IMP)menu_callback, "v@:@");
+  objc_registerClassPair(trayDelegateClass);
+
+  id trayDelegate =
+      objc_msgSend((id)trayDelegateClass, sel_registerName("new"));
+
+  app = objc_msgSend((id)objc_getClass("NSApplication"),
+                     sel_registerName("sharedApplication"));
+
+  objc_msgSend(app, sel_registerName("setDelegate:"), trayDelegate);
+
+  statusBar = objc_msgSend((id)objc_getClass("NSStatusBar"),
+                           sel_registerName("systemStatusBar"));
+
+  statusItem =
+      objc_msgSend(statusBar, sel_registerName("statusItemWithLength:"), -1.0);
+
+  objc_msgSend(statusItem, sel_registerName("retain"));
+  objc_msgSend(statusItem, sel_registerName("setHighlightMode:"), true);
+  statusBarButton = objc_msgSend(statusItem, sel_registerName("button"));
+  tray_update(tray);
+  objc_msgSend(app, sel_registerName("activateIgnoringOtherApps:"), true);
+  return 0;
 }
 
 static int tray_loop(int blocking) {
-    id until = (blocking ? 
-      objc_msgSend((id)objc_getClass("NSDate"), sel_registerName("distantFuture")) : 
-      objc_msgSend((id)objc_getClass("NSDate"), sel_registerName("distantPast")));
-  
-    id event = objc_msgSend(app, sel_registerName("nextEventMatchingMask:untilDate:inMode:dequeue:"), 
-                ULONG_MAX, 
-                until, 
-                objc_msgSend((id)objc_getClass("NSString"), 
-                  sel_registerName("stringWithUTF8String:"), 
-                  "kCFRunLoopDefaultMode"), 
-                true);
-    if (event) {
-      objc_msgSend(app, sel_registerName("sendEvent:"), event);
-    }
-    return 0;
+  id until = (blocking ? objc_msgSend((id)objc_getClass("NSDate"),
+                                      sel_registerName("distantFuture"))
+                       : objc_msgSend((id)objc_getClass("NSDate"),
+                                      sel_registerName("distantPast")));
+
+  id event = objc_msgSend(
+      app, sel_registerName("nextEventMatchingMask:untilDate:inMode:dequeue:"),
+      ULONG_MAX, until,
+      objc_msgSend((id)objc_getClass("NSString"),
+                   sel_registerName("stringWithUTF8String:"),
+                   "kCFRunLoopDefaultMode"),
+      true);
+  if (event) {
+    objc_msgSend(app, sel_registerName("sendEvent:"), event);
+  }
+  return 0;
 }
 
 static void tray_update(struct tray *tray) {
-  objc_msgSend(statusBarButton, sel_registerName("setImage:"), 
-    objc_msgSend((id)objc_getClass("NSImage"), sel_registerName("imageNamed:"), 
-      objc_msgSend((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), tray->icon)));
+  objc_msgSend(
+      statusBarButton, sel_registerName("setImage:"),
+      objc_msgSend(
+          (id)objc_getClass("NSImage"), sel_registerName("imageNamed:"),
+          objc_msgSend((id)objc_getClass("NSString"),
+                       sel_registerName("stringWithUTF8String:"), tray->icon)));
 
-  objc_msgSend(statusItem, sel_registerName("setMenu:"), _tray_menu(tray->menu));
+  objc_msgSend(statusItem, sel_registerName("setMenu:"),
+               _tray_menu(tray->menu));
 }
 
-static void tray_exit() { objc_msgSend(app, sel_registerName("terminate:"), app); }
+static void tray_exit() {
+  objc_msgSend(app, sel_registerName("terminate:"), app);
+}
 
 #elif defined(TRAY_WINAPI)
 #include <windows.h>
@@ -216,6 +237,8 @@ static WNDCLASSEX wc;
 static NOTIFYICONDATA nid;
 static HWND hwnd;
 static HMENU hmenu = NULL;
+static int tray_added;
+static void (*icon_click_cb)(struct tray_menu *);
 
 static LRESULT CALLBACK _tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam,
                                        LPARAM lparam) {
@@ -227,21 +250,31 @@ static LRESULT CALLBACK _tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam,
     PostQuitMessage(0);
     return 0;
   case WM_TRAY_CALLBACK_MESSAGE:
-    if (lparam == WM_LBUTTONUP || lparam == WM_RBUTTONUP) {
+    if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+      if (icon_click_cb != NULL) {
+        icon_click_cb(NULL);
+      }
+      return 0;
+    }
+    if (lparam == WM_RBUTTONUP) {
       POINT p;
       GetCursorPos(&p);
       SetForegroundWindow(hwnd);
-      WORD cmd = TrackPopupMenu(hmenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON |
-                                           TPM_RETURNCMD | TPM_NONOTIFY,
-                                p.x, p.y, 0, hwnd, NULL);
-      SendMessage(hwnd, WM_COMMAND, cmd, 0);
+      WORD cmd = TrackPopupMenu(
+          hmenu, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+          p.x, p.y, 0, hwnd, NULL);
+      if (cmd != 0) {
+        SendMessage(hwnd, WM_COMMAND, cmd, 0);
+      }
+      PostMessage(hwnd, WM_NULL, 0, 0);
       return 0;
     }
     break;
   case WM_COMMAND:
     if (wparam >= ID_TRAY_FIRST) {
       MENUITEMINFO item = {
-          .cbSize = sizeof(MENUITEMINFO), .fMask = MIIM_ID | MIIM_DATA,
+          .cbSize = sizeof(MENUITEMINFO),
+          .fMask = MIIM_ID | MIIM_DATA,
       };
       if (GetMenuItemInfo(hmenu, wparam, FALSE, &item)) {
         struct tray_menu *menu = (struct tray_menu *)item.dwItemData;
@@ -260,12 +293,24 @@ static HMENU _tray_menu(struct tray_menu *m, UINT *id) {
   HMENU hmenu = CreatePopupMenu();
   for (; m != NULL && m->text != NULL; m++, (*id)++) {
     if (strcmp(m->text, "-") == 0) {
-      InsertMenu(hmenu, *id, MF_SEPARATOR, TRUE, "");
+      InsertMenuW(hmenu, *id, MF_SEPARATOR, TRUE, L"");
     } else {
-      MENUITEMINFO item;
+      MENUITEMINFOW item;
+      int text_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                            m->text, -1, NULL, 0);
+      wchar_t *text =
+          text_length > 0
+              ? (wchar_t *)malloc((size_t)text_length * sizeof(wchar_t))
+              : NULL;
+      if (text == NULL ||
+          MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, m->text, -1, text,
+                              text_length) <= 0) {
+        free(text);
+        continue;
+      }
       memset(&item, 0, sizeof(item));
-      item.cbSize = sizeof(MENUITEMINFO);
-      item.fMask = MIIM_ID | MIIM_TYPE | MIIM_STATE | MIIM_DATA;
+      item.cbSize = sizeof(MENUITEMINFOW);
+      item.fMask = MIIM_ID | MIIM_STRING | MIIM_STATE | MIIM_DATA;
       item.fType = 0;
       item.fState = 0;
       if (m->submenu != NULL) {
@@ -279,16 +324,18 @@ static HMENU _tray_menu(struct tray_menu *m, UINT *id) {
         item.fState |= MFS_CHECKED;
       }
       item.wID = *id;
-      item.dwTypeData = m->text;
+      item.dwTypeData = text;
       item.dwItemData = (ULONG_PTR)m;
 
-      InsertMenuItem(hmenu, *id, TRUE, &item);
+      InsertMenuItemW(hmenu, *id, TRUE, &item);
+      free(text);
     }
   }
   return hmenu;
 }
 
 static int tray_init(struct tray *tray) {
+  icon_click_cb = tray->click_cb;
   memset(&wc, 0, sizeof(wc));
   wc.cbSize = sizeof(WNDCLASSEX);
   wc.lpfnWndProc = _tray_wnd_proc;
@@ -300,6 +347,7 @@ static int tray_init(struct tray *tray) {
 
   hwnd = CreateWindowEx(0, WC_TRAY_CLASS_NAME, NULL, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   if (hwnd == NULL) {
+    UnregisterClass(WC_TRAY_CLASS_NAME, GetModuleHandle(NULL));
     return -1;
   }
   UpdateWindow(hwnd);
@@ -308,20 +356,37 @@ static int tray_init(struct tray *tray) {
   nid.cbSize = sizeof(NOTIFYICONDATA);
   nid.hWnd = hwnd;
   nid.uID = 0;
-  nid.uFlags = NIF_ICON | NIF_MESSAGE;
+  nid.uFlags = NIF_MESSAGE;
   nid.uCallbackMessage = WM_TRAY_CALLBACK_MESSAGE;
-  Shell_NotifyIcon(NIM_ADD, &nid);
 
   tray_update(tray);
+  if (!tray_added) {
+    if (nid.hIcon != NULL) {
+      DestroyIcon(nid.hIcon);
+      nid.hIcon = NULL;
+    }
+    if (hmenu != NULL) {
+      DestroyMenu(hmenu);
+      hmenu = NULL;
+    }
+    DestroyWindow(hwnd);
+    hwnd = NULL;
+    UnregisterClass(WC_TRAY_CLASS_NAME, GetModuleHandle(NULL));
+    return -1;
+  }
   return 0;
 }
 
 static int tray_loop(int blocking) {
   MSG msg;
   if (blocking) {
-    GetMessage(&msg, NULL, 0, 0);
+    if (GetMessage(&msg, NULL, 0, 0) <= 0) {
+      return -1;
+    }
   } else {
-    PeekMessage(&msg, NULL, 0, 0, PM_REMOVE);
+    if (!PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+      return 0;
+    }
   }
   if (msg.message == WM_QUIT) {
     return -1;
@@ -336,13 +401,33 @@ static void tray_update(struct tray *tray) {
   UINT id = ID_TRAY_FIRST;
   hmenu = _tray_menu(tray->menu, &id);
   SendMessage(hwnd, WM_INITMENUPOPUP, (WPARAM)hmenu, 0);
-  HICON icon;
-  ExtractIconEx(tray->icon, 0, NULL, &icon, 1);
+  int icon_path_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                             tray->icon, -1, NULL, 0);
+  wchar_t *icon_path =
+      icon_path_length > 0
+          ? (wchar_t *)malloc((size_t)icon_path_length * sizeof(wchar_t))
+          : NULL;
+  HICON icon = NULL;
+  if (icon_path != NULL &&
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, tray->icon, -1,
+                          icon_path, icon_path_length) > 0) {
+    icon = (HICON)LoadImageW(NULL, icon_path, IMAGE_ICON, 0, 0,
+                             LR_LOADFROMFILE | LR_DEFAULTSIZE);
+  }
+  free(icon_path);
+  if (icon == NULL) {
+    return;
+  }
   if (nid.hIcon) {
     DestroyIcon(nid.hIcon);
   }
   nid.hIcon = icon;
-  Shell_NotifyIcon(NIM_MODIFY, &nid);
+  nid.uFlags = NIF_ICON | NIF_MESSAGE;
+  if (tray_added) {
+    Shell_NotifyIcon(NIM_MODIFY, &nid);
+  } else {
+    tray_added = Shell_NotifyIcon(NIM_ADD, &nid) != 0;
+  }
 
   if (prevmenu != NULL) {
     DestroyMenu(prevmenu);
@@ -350,14 +435,21 @@ static void tray_update(struct tray *tray) {
 }
 
 static void tray_exit() {
-  Shell_NotifyIcon(NIM_DELETE, &nid);
+  if (tray_added) {
+    Shell_NotifyIcon(NIM_DELETE, &nid);
+    tray_added = 0;
+  }
   if (nid.hIcon != 0) {
     DestroyIcon(nid.hIcon);
   }
   if (hmenu != 0) {
     DestroyMenu(hmenu);
   }
-  PostQuitMessage(0);
+  if (hwnd != NULL) {
+    DestroyWindow(hwnd);
+    hwnd = NULL;
+  }
+  icon_click_cb = NULL;
   UnregisterClass(WC_TRAY_CLASS_NAME, GetModuleHandle(NULL));
 }
 #else

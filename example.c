@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 
 #if defined (_WIN32) || defined (_WIN64)
@@ -23,6 +25,7 @@
 #endif
 
 static struct tray tray;
+static int hello_count;
 
 static void toggle_cb(struct tray_menu *item) {
   printf("toggle cb\n");
@@ -31,14 +34,19 @@ static void toggle_cb(struct tray_menu *item) {
 }
 
 static void hello_cb(struct tray_menu *item) {
-  (void)item;
-  printf("hello cb\n");
+  int *count = (int *)item->context;
+  printf("hello cb (%d)\n", ++*count);
   if (strcmp(tray.icon, TRAY_ICON1) == 0) {
     tray.icon = TRAY_ICON2;
   } else {
     tray.icon = TRAY_ICON1;
   }
   tray_update(&tray);
+}
+
+static void tray_click_cb(struct tray_menu *item) {
+  (void)item;
+  printf("tray icon clicked\n");
 }
 
 static void quit_cb(struct tray_menu *item) {
@@ -56,9 +64,10 @@ static void submenu_cb(struct tray_menu *item) {
 // Test tray init
 static struct tray tray = {
     .icon = TRAY_ICON1,
+    .click_cb = tray_click_cb,
     .menu =
         (struct tray_menu[]){
-            {.text = "Hello", .cb = hello_cb},
+            {.text = "Hello", .cb = hello_cb, .context = &hello_count},
             {.text = "Checked", .checked = 1, .cb = toggle_cb},
             {.text = "Disabled", .disabled = 1},
             {.text = "-"},
