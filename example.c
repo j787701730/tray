@@ -36,6 +36,7 @@ static void toggle_cb(struct tray_menu *item) {
 static void hello_cb(struct tray_menu *item) {
   int *count = (int *)item->context;
   printf("hello cb (%d)\n", ++*count);
+  tray.title = (*count % 2 == 0) ? "Tray is ready" : "Hello selected";
   if (strcmp(tray.icon, TRAY_ICON1) == 0) {
     tray.icon = TRAY_ICON2;
   } else {
@@ -64,6 +65,7 @@ static void submenu_cb(struct tray_menu *item) {
 // Test tray init
 static struct tray tray = {
     .icon = TRAY_ICON1,
+    .title = "Tray is ready",
     .click_cb = tray_click_cb,
     .menu =
         (struct tray_menu[]){

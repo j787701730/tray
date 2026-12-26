@@ -1,6 +1,8 @@
 Tray
 ----
 
+[简体中文](README.zh-CN.md)
+
 Cross-platform, single header, super tiny C99 implementation of a system tray icon with a popup menu.
 
 This project is a fork of [zserge/tray](https://github.com/zserge/tray).
@@ -71,6 +73,7 @@ static int toggle_count;
 
 static void toggle_cb(struct tray_menu *item) {
   item->checked = !item->checked;
+  tray.title = item->checked ? "Enabled" : "Disabled";
   ++*(int *)item->context;
   tray_update(&tray);
 }
@@ -86,6 +89,7 @@ static void tray_click_cb(struct tray_menu *item) {
 
 static struct tray tray = {
     .icon = "icon.ico",
+    .title = "Tray example",
     .menu = (struct tray_menu[]){
         {.text = "Toggle me", .cb = toggle_cb, .context = &toggle_count},
         {.text = "-"},
@@ -113,6 +117,7 @@ The tray icon and menu are configured with these structures:
 ```c
 struct tray {
   char *icon;
+  char *title;
   struct tray_menu *menu;
   void (*click_cb)(struct tray_menu *);
 };
@@ -131,6 +136,9 @@ struct tray_menu {
 
 * `icon` selects the platform-specific icon: an icon-theme name on Linux, an
   image name on macOS, or a path to an `.ico` file on Windows.
+* `title` is the UTF-8 text shown when hovering over the tray icon. It may be
+  `NULL` to omit the title. Change it and call `tray_update()` to apply the new
+  title while the tray is running.
 * `menu` points to a NULL-terminated array of menu items. Set an item's `text`
   to `"-"` to create a separator. Set `submenu` to another NULL-terminated
   array to create a nested menu.

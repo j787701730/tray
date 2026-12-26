@@ -5,6 +5,7 @@ struct tray_menu;
 
 struct tray {
   char *icon;
+  char *title;
   struct tray_menu *menu;
   void (*click_cb)(struct tray_menu *);
 };
@@ -82,6 +83,7 @@ static int tray_loop(int blocking) {
 
 static void tray_update(struct tray *tray) {
   app_indicator_set_icon(indicator, tray->icon);
+  app_indicator_set_title(indicator, tray->title != NULL ? tray->title : "");
   // GTK is all about reference counting, so previous menu should be destroyed
   // here
   app_indicator_set_menu(indicator, GTK_MENU(_tray_menu(tray->menu)));
@@ -216,6 +218,12 @@ static void tray_update(struct tray *tray) {
           objc_msgSend((id)objc_getClass("NSString"),
                        sel_registerName("stringWithUTF8String:"), tray->icon)));
 
+  id title = tray->title != NULL
+                 ? objc_msgSend((id)objc_getClass("NSString"),
+                                sel_registerName("stringWithUTF8String:"),
+                                tray->title)
+                 : NULL;
+  objc_msgSend(statusBarButton, sel_registerName("setToolTip:"), title);
   objc_msgSend(statusItem, sel_registerName("setMenu:"),
                _tray_menu(tray->menu));
 }
@@ -234,7 +242,7 @@ static void tray_exit() {
 #define ID_TRAY_FIRST 1000
 
 static WNDCLASSEX wc;
-static NOTIFYICONDATA nid;
+static NOTIFYICONDATAW nid;
 static HWND hwnd;
 static HMENU hmenu = NULL;
 static int tray_added;
@@ -353,7 +361,7 @@ static int tray_init(struct tray *tray) {
   UpdateWindow(hwnd);
 
   memset(&nid, 0, sizeof(nid));
-  nid.cbSize = sizeof(NOTIFYICONDATA);
+  nid.cbSize = sizeof(NOTIFYICONDATAW);
   nid.hWnd = hwnd;
   nid.uID = 0;
   nid.uFlags = NIF_MESSAGE;
@@ -422,11 +430,36 @@ static void tray_update(struct tray *tray) {
     DestroyIcon(nid.hIcon);
   }
   nid.hIcon = icon;
-  nid.uFlags = NIF_ICON | NIF_MESSAGE;
+  nid.szTip[0] = L'\0';
+  if (tray->title != NULL) {
+    int title_length =
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, tray->title, -1,
+                            NULL, 0);
+    wchar_t *title =
+        title_length > 0
+            ? (wchar_t *)malloc((size_t)title_length * sizeof(wchar_t))
+            : NULL;
+    if (title != NULL &&
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, tray->title, -1,
+                            title, title_length) > 0) {
+      size_t i;
+      size_t tip_length = sizeof(nid.szTip) / sizeof(nid.szTip[0]) - 1;
+      for (i = 0; i < tip_length && title[i] != L'\0'; i++) {
+        nid.szTip[i] = title[i];
+      }
+      if (i > 0 && nid.szTip[i - 1] >= 0xD800 &&
+          nid.szTip[i - 1] <= 0xDBFF) {
+        i--;
+      }
+      nid.szTip[i] = L'\0';
+    }
+    free(title);
+  }
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   if (tray_added) {
-    Shell_NotifyIcon(NIM_MODIFY, &nid);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
   } else {
-    tray_added = Shell_NotifyIcon(NIM_ADD, &nid) != 0;
+    tray_added = Shell_NotifyIconW(NIM_ADD, &nid) != 0;
   }
 
   if (prevmenu != NULL) {
@@ -436,7 +469,7 @@ static void tray_update(struct tray *tray) {
 
 static void tray_exit() {
   if (tray_added) {
-    Shell_NotifyIcon(NIM_DELETE, &nid);
+    Shell_NotifyIconW(NIM_DELETE, &nid);
     tray_added = 0;
   }
   if (nid.hIcon != 0) {
